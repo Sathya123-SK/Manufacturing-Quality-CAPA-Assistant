@@ -1,6 +1,7 @@
-fastapi==0.115.6
-uvicorn[standard]==0.34.0
-scikit-learn==1.6.0
-python-multipart==0.0.20
-pillow==11.0.0
+# Versions below are the ones the test suite and live UI check were actually run against.
+starlette==1.7.0
+uvicorn==0.54.0
+scikit-learn==1.9.1
+python-multipart==0.0.32
+pillow>=11.0
 itsdangerous==2.2.0

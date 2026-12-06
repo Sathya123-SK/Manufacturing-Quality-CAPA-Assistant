@@ -5,3 +5,5 @@ __pycache__/
 uploads/*
 !uploads/.gitkeep
 .env
+.pytest_cache/
+data/.secret_key

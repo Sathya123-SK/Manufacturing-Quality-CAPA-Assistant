@@ -1,350 +1,431 @@
+"""Healthcare Quality & Patient Safety CAPA Assistant — HTTP application (Starlette/ASGI).
+
+Non-clinical operational incident management. Synthetic demonstration data only.
+Run:  uvicorn app.main:app --reload
+"""
+import logging
+import os
+import sqlite3
+import uuid
 from pathlib import Path
-from datetime import datetime, timezone
-import hashlib, hmac, json, os, secrets, shutil, sqlite3, uuid
-from typing import Optional
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Depends, Request, Response
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
-from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.linear_model import LogisticRegression
-from sklearn.pipeline import Pipeline
-from sklearn.metrics.pairwise import cosine_similarity
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
 
-ROOT = Path(__file__).resolve().parents[1]
-DB = ROOT / 'quality.db'
-UPLOADS = ROOT / 'uploads'
-UPLOADS.mkdir(exist_ok=True)
-SECRET_KEY = os.getenv('CAPA_SECRET_KEY', 'CHANGE_THIS_DEVELOPMENT_SECRET_BEFORE_DEPLOYMENT')
-COOKIE_NAME = 'capa_session'
-SESSION_MAX_AGE = 60 * 60 * 8
-serializer = URLSafeTimedSerializer(SECRET_KEY, salt='capa-auth-v1')
+from . import config as C
+from . import finance, images, ml, security, workflow
+from .db import db, now
+from .validation import ValidationError, clean_text, valid_email
 
-app = FastAPI(title='Quality Inspection and CAPA Assistant', version='1.1')
-app.mount('/static', StaticFiles(directory=ROOT/'app'/'static'), name='static')
+log = logging.getLogger('capa')
 
-TRAINING = [
- ('visible crack on metal housing near mounting hole','Crack'), ('hairline fracture found on aluminium component','Crack'),
- ('part has broken edge and crack after machining','Crack'), ('housing split during final inspection','Crack'),
- ('diameter is above tolerance and hole is oversized','Dimensional'), ('length measurement exceeds specification','Dimensional'),
- ('component thickness is below drawing tolerance','Dimensional'), ('shaft diameter is undersized','Dimensional'),
- ('rough surface scratches dents and paint peeling','Surface'), ('surface finish has deep scratches and discoloration','Surface'),
- ('paint coating is uneven and has bubbles','Surface'), ('rust spots and corrosion visible on outer surface','Surface'),
- ('connector does not conduct and electrical test failed','Electrical'), ('circuit board has short circuit during testing','Electrical'),
- ('sensor output is unstable and wiring is loose','Electrical'), ('motor fails electrical continuity test','Electrical'),
- ('dust particles oil contamination and foreign material found','Contamination'), ('grease residue and dirt found inside the product','Contamination'),
- ('foreign particles detected during visual inspection','Contamination'), ('component contaminated by coolant during production','Contamination'),
-]
-MODEL = Pipeline([('tfidf', TfidfVectorizer(ngram_range=(1,2), stop_words='english')), ('clf', LogisticRegression(max_iter=1000, class_weight='balanced'))])
-MODEL.fit([x[0] for x in TRAINING], [x[1] for x in TRAINING])
-HISTORY = [
- ('Crack','Hairline cracks near mounting hole on batch B-104','Machine M-02 vibration was above normal; tool holder was worn.','Inspect tool holder, reduce vibration, replace worn tool and inspect affected batch.','High'),
- ('Dimensional','Oversized bore found in batch B-118','CNC offset was not updated after tool replacement.','Recalibrate CNC offset and verify first-off measurements.','Medium'),
- ('Surface','Scratches and coating defects on batch B-121','Improper handling between polishing and painting.','Add protective separators and revise handling instructions.','Low'),
- ('Electrical','Intermittent connector failure in batch B-130','Loose crimping die caused inconsistent terminal connection.','Replace crimping die and perform 100% continuity checks.','High'),
- ('Contamination','Foreign particles inside sealed component batch B-133','Cleaning station filter was blocked.','Clean station, replace filter and introduce hourly checks.','High'),
- ('Crack','Repeated fracture during final inspection','Excessive clamping pressure during machining.','Review clamping settings and perform a controlled trial.','High'),
- ('Dimensional','Shaft diameter below tolerance','Incorrect wear compensation entered by operator.','Lock approved offset ranges and add second-person verification.','Medium'),
-]
-
-ROLES = {'quality_controller','manager','customer','inspector','admin'}
-
-
-def db():
-    con = sqlite3.connect(DB)
-    con.row_factory = sqlite3.Row
-    con.execute('''CREATE TABLE IF NOT EXISTS tickets (
-      id TEXT PRIMARY KEY, created_at TEXT, reporter TEXT, product TEXT, batch TEXT, machine TEXT,
-      description TEXT, defect TEXT, confidence REAL, severity TEXT, image_path TEXT,
-      similar_cases TEXT, recommendations TEXT, status TEXT, qc_note TEXT,
-      estimated_cost REAL, finance_note TEXT, manager_note TEXT)''')
-    con.execute('''CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL, role TEXT NOT NULL,
-      active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)''')
-    con.execute("PRAGMA table_info(tickets)")
-    cols = {r['name'] for r in con.execute('PRAGMA table_info(tickets)').fetchall()}
-    migrations = {
-      'created_by': 'TEXT', 'source_type': "TEXT NOT NULL DEFAULT 'customer_complaint'",
-      'finance_requested': 'INTEGER NOT NULL DEFAULT 0', 'inspection_result': 'TEXT',
-      'quantity_affected': 'INTEGER NOT NULL DEFAULT 0', 'rework_cost_per_unit': 'REAL NOT NULL DEFAULT 0',
-      'downtime_hours': 'REAL NOT NULL DEFAULT 0', 'downtime_cost_per_hour': 'REAL NOT NULL DEFAULT 0',
-      'estimated_rework_cost': 'REAL', 'estimated_downtime_cost': 'REAL',
-      'financial_estimate_json': 'TEXT', 'equipment_line': 'TEXT'
-    }
-    for name, definition in migrations.items():
-        if name not in cols:
-            con.execute(f'ALTER TABLE tickets ADD COLUMN {name} {definition}')
-    # Retire the former manual Financial Advisor role; those accounts become Managers.
-    con.execute("UPDATE users SET role='manager' WHERE role='financial_advisor'")
-    con.commit()
-    return con
-
-
-def now():
-    return datetime.now(timezone.utc).isoformat(timespec='seconds')
-
-
-def hash_password(password: str) -> str:
-    if len(password) < 10:
-        raise HTTPException(400, 'Password must contain at least 10 characters.')
-    salt = secrets.token_bytes(16)
-    digest = hashlib.pbkdf2_hmac('sha256', password.encode(), salt, 310_000)
-    return 'pbkdf2_sha256$310000$' + salt.hex() + '$' + digest.hex()
-
-
-def verify_password(password: str, encoded: str) -> bool:
-    try:
-        _, rounds, salt_hex, digest_hex = encoded.split('$')
-        digest = hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt_hex), int(rounds))
-        return hmac.compare_digest(digest.hex(), digest_hex)
-    except Exception:
-        return False
-
-
-def public_user(row):
-    return {'id': row['id'], 'name': row['name'], 'email': row['email'], 'role': row['role']}
-
-
-def current_user(request: Request):
-    token = request.cookies.get(COOKIE_NAME)
-    if not token:
-        raise HTTPException(401, 'Please log in to continue.')
-    try:
-        data = serializer.loads(token, max_age=SESSION_MAX_AGE)
-    except SignatureExpired:
-        raise HTTPException(401, 'Your session expired. Please log in again.')
-    except BadSignature:
-        raise HTTPException(401, 'Invalid session. Please log in again.')
-    con = db()
-    row = con.execute('SELECT * FROM users WHERE id=? AND active=1', (data.get('uid'),)).fetchone()
-    con.close()
-    if not row:
-        raise HTTPException(401, 'Account is unavailable. Please contact an administrator.')
-    return public_user(row)
-
-
-def require_roles(*allowed):
-    def dependency(user=Depends(current_user)):
-        if user['role'] not in allowed:
-            raise HTTPException(403, 'You do not have permission to perform this action.')
-        return user
-    return dependency
+# --------------------------------------------------------------------------- users
+class UserError(ValueError):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.message, self.status = message, status
 
 
 def create_user(name, email, password, role):
+    """Create an account. Used by the API, bootstrap and create_admin.py. Raises UserError."""
+    if role not in C.ROLES:
+        raise UserError('Unknown role.')
+    try:
+        name = clean_text(name, 'Name', 2, 80)
+        email = valid_email(email)
+        pw_hash = security.hash_password(password)
+    except (ValidationError, ValueError) as exc:
+        raise UserError(str(exc))
     con = db()
     try:
         uid = 'USR-' + uuid.uuid4().hex[:10].upper()
         con.execute('INSERT INTO users (id,name,email,password_hash,role,created_at) VALUES (?,?,?,?,?,?)',
-                    (uid, name.strip(), email.strip().lower(), hash_password(password), role, now()))
+                    (uid, name, email, pw_hash, role, now()))
         con.commit()
         return uid
     except sqlite3.IntegrityError:
-        raise HTTPException(409, 'An account with this email already exists.')
+        raise UserError('An account with this email already exists.', 409)
     finally:
         con.close()
 
 
-@app.on_event('startup')
-def startup():
+def public_user(row):
+    return {'id': row['id'], 'name': row['name'], 'email': row['email'], 'role': row['role'],
+            'role_label': C.ROLES.get(row['role'], row['role'])}
+
+
+# --------------------------------------------------------------------------- helpers
+def jerr(message, status=400):
+    return JSONResponse({'detail': message}, status_code=status)
+
+
+async def read_json(request: Request) -> dict:
+    try:
+        data = await request.json()
+    except Exception:
+        raise workflow.WorkflowError('Request body must be valid JSON.', 400)
+    if not isinstance(data, dict):
+        raise workflow.WorkflowError('Request body must be a JSON object.', 400)
+    return data
+
+
+def authenticate(request: Request, *roles):
+    token = request.cookies.get(C.COOKIE_NAME)
+    if not token:
+        raise security.AuthError('Please log in to continue.')
+    uid = security.read_token(token)
     con = db()
-    # One-time bootstrap admin. Configure these environment variables before first launch.
-    admin_email = os.getenv('CAPA_ADMIN_EMAIL', '').strip().lower()
-    admin_password = os.getenv('CAPA_ADMIN_PASSWORD', '')
-    if admin_email and admin_password:
-        exists = con.execute('SELECT id FROM users WHERE email=?', (admin_email,)).fetchone()
-        if not exists:
-            uid = 'USR-' + uuid.uuid4().hex[:10].upper()
-            con.execute('INSERT INTO users (id,name,email,password_hash,role,created_at) VALUES (?,?,?,?,?,?)',
-                        (uid, 'System Administrator', admin_email, hash_password(admin_password), 'admin', now()))
-            con.commit()
-    con.close()
+    try:
+        row = con.execute('SELECT * FROM users WHERE id=? AND active=1', (uid,)).fetchone()
+    finally:
+        con.close()
+    if not row:
+        raise security.AuthError('Account is unavailable. Please contact an administrator.')
+    user = public_user(row)
+    if roles and user['role'] not in roles:
+        raise security.AuthError('You do not have permission to perform this action.', 403)
+    return user
 
 
-@app.get('/')
-def home():
-    return FileResponse(ROOT/'app'/'static'/'index.html')
+def with_db(fn):
+    """Run fn(con) with a connection that is always closed."""
+    con = db()
+    try:
+        return fn(con)
+    finally:
+        con.close()
 
 
-@app.get('/api/health')
-def health():
-    return {'status':'ok','model':'supervised TF-IDF + Logistic Regression','image_ai':'not enabled; images are stored as evidence','financial_estimation':'rule-based estimate from user-supplied cost inputs'}
+def set_session(response: Response, uid: str):
+    response.set_cookie(C.COOKIE_NAME, security.make_token(uid), max_age=C.SESSION_MAX_AGE, httponly=True,
+                        secure=C.cookie_secure(), samesite='strict', path='/')
 
 
-@app.post('/api/auth/signup')
-def signup(body: dict, response: Response):
-    name = str(body.get('name','')).strip()
-    email = str(body.get('email','')).strip().lower()
-    password = str(body.get('password',''))
-    if len(name) < 2 or '@' not in email:
-        raise HTTPException(400, 'Enter a valid name and email address.')
-    uid = create_user(name, email, password, 'quality_controller')
-    return login_user(uid, response)
+# --------------------------------------------------------------------------- public routes
+async def home(request):
+    return FileResponse(C.STATIC_DIR / 'index.html', headers={'Cache-Control': 'no-cache'})
 
 
-@app.post('/api/auth/signup/customer')
-def signup_customer(body: dict, response: Response):
-    return signup_with_role(body, response, 'customer')
+async def health(request):
+    return JSONResponse({'status': 'ok', 'app': 'Healthcare Quality & Patient Safety CAPA Assistant'})
 
 
-@app.post('/api/auth/signup/inspector')
-def signup_inspector(body: dict, response: Response):
-    return signup_with_role(body, response, 'inspector')
+async def meta(request):
+    return JSONResponse({'roles': C.ROLES, 'self_signup_roles': list(C.SELF_SIGNUP_ROLES), 'categories': C.CATEGORIES,
+                         'severities': C.SEVERITIES, 'statuses': C.STATUSES, 'departments': C.DEPARTMENTS,
+                         'confidence_threshold': C.CONFIDENCE_THRESHOLD})
 
 
-def signup_with_role(body, response, role):
-    name = str(body.get('name','')).strip(); email = str(body.get('email','')).strip().lower(); password = str(body.get('password',''))
-    if len(name) < 2 or '@' not in email:
-        raise HTTPException(400, 'Enter a valid name and email address.')
-    uid = create_user(name, email, password, role)
-    return login_user(uid, response)
+async def model_info(request):
+    authenticate(request)
+    return JSONResponse(await run_in_threadpool(ml.model_info, True))
 
 
-def login_user(uid, response):
-    con = db(); row = con.execute('SELECT * FROM users WHERE id=?', (uid,)).fetchone(); con.close()
-    token = serializer.dumps({'uid': uid})
-    response.set_cookie(COOKIE_NAME, token, max_age=SESSION_MAX_AGE, httponly=True, secure=False, samesite='lax', path='/')
-    return {'user': public_user(row)}
+async def estimate_preview(request):
+    authenticate(request)
+    data = await read_json(request)
+    try:
+        est = finance.estimate(data.get('quantity_affected'), data.get('rework_cost_per_unit'),
+                               data.get('downtime_hours'), data.get('downtime_cost_per_hour'))
+    except finance.FinanceInputError as exc:
+        return jerr(str(exc))
+    return JSONResponse(est)
 
 
-@app.post('/api/auth/login')
-def login(body: dict, response: Response):
-    email = str(body.get('email','')).strip().lower(); password = str(body.get('password',''))
-    con = db(); row = con.execute('SELECT * FROM users WHERE email=? AND active=1', (email,)).fetchone(); con.close()
-    if not row or not verify_password(password, row['password_hash']):
-        raise HTTPException(401, 'Incorrect email or password.')
-    return login_user(row['id'], response)
+# --------------------------------------------------------------------------- auth
+async def signup(request):
+    data = await read_json(request)
+    role = data.get('account_type') or 'hospital_staff'
+    if role not in C.SELF_SIGNUP_ROLES:
+        return jerr('Only Hospital Staff and Safety Auditor accounts can be self-registered. '
+                    'Other roles are assigned by an administrator.', 403)
+    try:
+        uid = await run_in_threadpool(create_user, data.get('name'), data.get('email'), str(data.get('password') or ''), role)
+    except UserError as exc:
+        return jerr(exc.message, exc.status)
+    row = with_db(lambda con: con.execute('SELECT * FROM users WHERE id=?', (uid,)).fetchone())
+    resp = JSONResponse({'user': public_user(row)}, status_code=201)
+    set_session(resp, uid)
+    return resp
 
 
-@app.post('/api/auth/logout')
-def logout(response: Response):
-    response.delete_cookie(COOKIE_NAME, path='/')
-    return {'message':'Logged out successfully.'}
+async def login(request):
+    data = await read_json(request)
+    email = str(data.get('email') or '').strip().lower()
+    password = str(data.get('password') or '')
+    key = f'{email}|{request.client.host if request.client else "?"}'
+    if security.throttle.blocked(key):
+        return jerr('Too many failed attempts. Try again in a few minutes.', 429)
+    row = with_db(lambda con: con.execute('SELECT * FROM users WHERE email=? AND active=1', (email,)).fetchone())
+    ok = bool(row) and await run_in_threadpool(security.verify_password, password, row['password_hash'])
+    if not ok:
+        security.throttle.record_failure(key)
+        return jerr('Incorrect email or password.', 401)
+    security.throttle.clear(key)
+    resp = JSONResponse({'user': public_user(row)})
+    set_session(resp, row['id'])
+    return resp
 
 
-@app.get('/api/auth/me')
-def me(user=Depends(current_user)):
-    return {'user': user}
+async def logout(request):
+    resp = JSONResponse({'message': 'Logged out successfully.'})
+    resp.delete_cookie(C.COOKIE_NAME, path='/')
+    return resp
 
 
-@app.get('/api/admin/users')
-def list_users(user=Depends(require_roles('admin'))):
-    con = db(); rows = con.execute('SELECT id,name,email,role,active,created_at FROM users ORDER BY created_at DESC').fetchall(); con.close()
-    return [dict(r) for r in rows]
+async def me(request):
+    return JSONResponse({'user': authenticate(request)})
 
 
-class RoleUpdate(BaseModel):
-    role: str
-    active: bool = True
-
-
-@app.patch('/api/admin/users/{uid}')
-def update_user(uid: str, body: RoleUpdate, user=Depends(require_roles('admin'))):
-    if body.role not in ROLES or body.role == 'admin':
-        raise HTTPException(400, 'Invalid assignable role.')
-    con = db(); cur = con.execute('UPDATE users SET role=?, active=? WHERE id=?', (body.role, int(body.active), uid)); con.commit(); con.close()
-    if cur.rowcount == 0: raise HTTPException(404, 'User not found.')
-    return {'message':'User account updated.'}
-
-
-@app.get('/api/tickets')
-def tickets(user=Depends(current_user)):
-    con=db()
-    if user['role'] in ('quality_controller','manager','admin'):
-        rows=con.execute('SELECT * FROM tickets ORDER BY created_at DESC').fetchall()
-    else:
-        rows=con.execute('SELECT * FROM tickets WHERE created_by=? ORDER BY created_at DESC',(user['id'],)).fetchall()
-    con.close(); return [dict(r) for r in rows]
-
-
-@app.get('/api/history')
-def history(user=Depends(require_roles('quality_controller','manager','admin'))):
-    return [{'defect':x[0],'case':x[1],'root_cause':x[2],'action':x[3],'severity':x[4]} for x in HISTORY]
-
-
-@app.post('/api/tickets')
-async def create_ticket(request: Request, reporter: str=Form(...), product: str=Form(...), batch: str=Form(''), machine: str=Form(''), description: str=Form(...), quantity_affected: int=Form(0), rework_cost_per_unit: float=Form(0), downtime_hours: float=Form(0), downtime_cost_per_hour: float=Form(0), equipment_line: str=Form(''), image: Optional[UploadFile]=File(None), user=Depends(require_roles('quality_controller','customer','inspector'))):
-    if len(description.strip()) < 8: raise HTTPException(400,'Please enter a more detailed defect description.')
-    if quantity_affected < 0 or rework_cost_per_unit < 0 or downtime_hours < 0 or downtime_cost_per_hour < 0:
-        raise HTTPException(400, 'Quantity and cost inputs cannot be negative.')
-    pred=MODEL.predict([description])[0]; probs=MODEL.predict_proba([description])[0]; confidence=float(max(probs))
-    text=description.lower(); high_words=['crack','fracture','broken','short circuit','electrical failure','contamination','safety','leak']
-    severity='High' if any(w in text for w in high_words) else ('Medium' if pred=='Dimensional' else 'Low')
-    vectorizer=MODEL.named_steps['tfidf']; q=vectorizer.transform([description]); hist_text=[h[1]+' '+h[2] for h in HISTORY]
-    sims=cosine_similarity(q,vectorizer.transform(hist_text))[0]; best=sorted(enumerate(sims),key=lambda z:z[1],reverse=True)[:3]
-    similar=[]
-    for idx,score in best:
-        h=HISTORY[idx]
-        if score>0.02: similar.append({'defect':h[0],'case':h[1],'root_cause':h[2],'action':h[3],'similarity':round(float(score),3)})
-    if not similar: similar=[{'defect':'No close match','case':'No sufficiently similar demo record found','root_cause':'Requires quality-engineer investigation','action':'Collect measurements, inspect machine settings and document the investigation.','similarity':0}]
-    recs=[s['action'] for s in similar[:2]] + ['Containment: identify and hold potentially affected units until inspection is complete.','Verify effectiveness: inspect the next production batch and record the results.']
-    image_path=''
-    if image and image.filename:
-        suffix=Path(image.filename).suffix.lower()
-        if suffix not in ['.jpg','.jpeg','.png','.webp']: raise HTTPException(400,'Upload JPG, PNG or WEBP images only.')
-        content = await image.read()
-        if len(content) > 5 * 1024 * 1024: raise HTTPException(400, 'Image must be 5 MB or smaller.')
-        from PIL import Image
-        import io
+# --------------------------------------------------------------------------- admin
+async def admin_users(request):
+    authenticate(request, 'admin')
+    if request.method == 'POST':
+        data = await read_json(request)
+        role = data.get('role')
+        if role == 'admin' or role not in C.ROLES:
+            return jerr('Choose a non-administrator role. Create administrators with create_admin.py.')
         try:
-            with Image.open(io.BytesIO(content)) as im:
-                im.verify()
-        except Exception:
-            raise HTTPException(400, 'The uploaded file is not a valid image.')
-        name=f'{uuid.uuid4().hex}{suffix}'; dest=UPLOADS/name
-        dest.write_bytes(content)
-        image_path=f'/uploads/{name}'
-    rework_total = quantity_affected * rework_cost_per_unit
-    downtime_total = downtime_hours * downtime_cost_per_hour
-    estimate_total = rework_total + downtime_total
-    estimate = {'currency':'INR','quantity_affected':quantity_affected,'rework_cost':round(rework_total,2),'downtime_cost':round(downtime_total,2),'total':round(estimate_total,2),'complete': bool(quantity_affected > 0 and (rework_cost_per_unit > 0 or downtime_cost_per_hour > 0)), 'basis':'quantity × rework cost per unit + downtime hours × downtime cost per hour'}
-    tid='QCAPA-'+uuid.uuid4().hex[:7].upper()
-    source_type = 'customer_complaint' if user['role']=='customer' else ('inspection_defect' if user['role']=='inspector' else 'quality_team_entry')
-    initial_status = 'Submitted - Awaiting Quality Review'
-    con=db(); con.execute('''INSERT INTO tickets (id,created_at,reporter,product,batch,machine,description,defect,confidence,severity,image_path,similar_cases,recommendations,status,qc_note,estimated_cost,finance_note,manager_note,created_by,source_type,finance_requested,inspection_result,quantity_affected,rework_cost_per_unit,downtime_hours,downtime_cost_per_hour,estimated_rework_cost,estimated_downtime_cost,financial_estimate_json,equipment_line) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-      (tid,now(),reporter,product,batch,machine,description,pred,confidence,severity,image_path,json.dumps(similar),json.dumps(recs),initial_status,'',estimate_total if estimate['complete'] else None,'','',user['id'],source_type,0,'',quantity_affected,rework_cost_per_unit,downtime_hours,downtime_cost_per_hour,rework_total,downtime_total,json.dumps(estimate),equipment_line))
-    con.commit(); con.close()
-    return {'id':tid,'defect':pred,'confidence':round(confidence,3),'severity':severity,'similar_cases':similar,'recommendations':recs,'status':initial_status,'image_path':image_path,'source_type':source_type,'financial_estimate':estimate}
+            uid = await run_in_threadpool(create_user, data.get('name'), data.get('email'), str(data.get('password') or ''), role)
+        except UserError as exc:
+            return jerr(exc.message, exc.status)
+        return JSONResponse({'id': uid}, status_code=201)
+    rows = with_db(lambda con: con.execute('SELECT id,name,email,role,active,created_at FROM users ORDER BY created_at DESC').fetchall())
+    return JSONResponse([{**dict(r), 'role_label': C.ROLES.get(r['role'], r['role'])} for r in rows])
 
 
-@app.get('/uploads/{name}')
-def uploaded_image(name:str, user=Depends(current_user)):
-    path=UPLOADS/name
-    if not path.exists() or path.parent != UPLOADS: raise HTTPException(404)
-    return FileResponse(path)
+async def admin_update_user(request):
+    admin = authenticate(request, 'admin')
+    uid = request.path_params['uid']
+    data = await read_json(request)
+    role, active = data.get('role'), data.get('active', True)
+    if role not in C.ROLES or role == 'admin':
+        return jerr('Invalid assignable role.')
+    if not isinstance(active, bool):
+        return jerr('Active must be true or false.')
+
+    def run(con):
+        target = con.execute('SELECT * FROM users WHERE id=?', (uid,)).fetchone()
+        if not target:
+            return jerr('User not found.', 404)
+        if target['role'] == 'admin':
+            return jerr('Administrator accounts cannot be changed here.', 400)
+        con.execute('UPDATE users SET role=?, active=? WHERE id=?', (role, int(active), uid))
+        con.execute('INSERT INTO activity (ticket_id,at,actor_id,actor_name,actor_role,event,detail) VALUES (?,?,?,?,?,?,?)',
+                    ('-', now(), admin['id'], admin['name'], 'admin', 'User account updated',
+                     f'{target["email"]}: role {target["role"]} -> {role}, active {bool(target["active"])} -> {active}'))
+        con.commit()
+        return JSONResponse({'message': 'User account updated.'})
+    return with_db(run)
 
 
-class Review(BaseModel):
-    action: str
-    note: Optional[str] = ''
-
-class CostReview(BaseModel):
-    estimated_cost: float = Field(ge=0)
-    note: Optional[str] = ''
-
-class Approval(BaseModel):
-    decision: str
-    note: Optional[str] = ''
+async def admin_audit(request):
+    authenticate(request, 'admin')
+    return JSONResponse(with_db(lambda con: workflow.audit_log(con, 300)))
 
 
-@app.post('/api/tickets/{tid}/quality-review')
-def quality_review(tid:str, body:Review, user=Depends(require_roles('quality_controller'))):
-    if body.action not in ['Prioritize','Request More Information']: raise HTTPException(400,'Invalid action')
-    con=db(); row=con.execute('SELECT status FROM tickets WHERE id=?',(tid,)).fetchone()
-    if not row: con.close(); raise HTTPException(404,'Ticket not found')
-    status='Reviewed - Awaiting Manager Decision' if body.action=='Prioritize' else 'More Information Required'
-    con.execute('UPDATE tickets SET status=?, qc_note=? WHERE id=?',(status,body.note,tid)); con.commit(); con.close()
-    return {'status':status}
+async def assignable_users(request):
+    authenticate(request, 'quality_officer', 'department_manager', 'admin')
+    rows = with_db(lambda con: con.execute("SELECT id,name,role FROM users WHERE active=1 AND role!='admin' ORDER BY name").fetchall())
+    return JSONResponse([{'id': r['id'], 'name': r['name'], 'role_label': C.ROLES[r['role']]} for r in rows])
 
 
-@app.post('/api/tickets/{tid}/manager-decision')
-def manager_decision(tid:str, body:Approval, user=Depends(require_roles('manager'))):
-    if body.decision not in ['Approve','Reject']: raise HTTPException(400,'Invalid decision')
-    con=db(); row=con.execute('SELECT id FROM tickets WHERE id=?',(tid,)).fetchone()
-    if not row: con.close(); raise HTTPException(404,'Ticket not found')
-    status='Approved - Action to Implement' if body.decision=='Approve' else 'Rejected - Rework Required'
-    con.execute('UPDATE tickets SET status=?, manager_note=? WHERE id=?',(status,body.note,tid)); con.commit(); con.close()
-    return {'status':status}
+# --------------------------------------------------------------------------- incidents
+async def incidents(request):
+    user = authenticate(request)
+    if request.method == 'GET':
+        qp = request.query_params
+        rows = with_db(lambda con: workflow.list_incidents(con, user, qp.get('status', ''), qp.get('severity', ''),
+                                                          qp.get('category', ''), qp.get('q', '').strip(),
+                                                          qp.get('limit', 200) if str(qp.get('limit', '200')).isdigit() else 200))
+        return JSONResponse(rows)
+    if user['role'] not in C.REPORTER_ROLES:
+        return jerr('You do not have permission to perform this action.', 403)
+    ctype = request.headers.get('content-type', '')
+    image_name = ''
+    if ctype.startswith('application/json'):
+        data = await read_json(request)
+    else:
+        form = await request.form()
+        data = {k: v for k, v in form.items() if isinstance(v, str)}
+        upload = form.get('image')
+        if upload is not None and not isinstance(upload, str) and getattr(upload, 'filename', ''):
+            content = await upload.read(C.MAX_IMAGE_BYTES + 1)
+            try:
+                image_name = await run_in_threadpool(images.store, content)
+            except images.ImageError as exc:
+                return jerr(str(exc))
+    try:
+        result = with_db(lambda con: workflow.create_incident(con, user, data, image_name))
+    except workflow.WorkflowError:
+        if image_name:
+            (C.upload_dir() / image_name).unlink(missing_ok=True)
+        raise
+    return JSONResponse(result, status_code=201)
+
+
+async def incident_detail(request):
+    user = authenticate(request)
+    return JSONResponse(with_db(lambda con: workflow.detail(con, user, request.path_params['tid'])))
+
+
+async def incident_image(request):
+    user = authenticate(request)
+    tid = request.path_params['tid']
+
+    def run(con):
+        row = workflow.get_visible_row(con, user, tid)
+        return row['image_path']
+    stored = with_db(run)
+    if not stored:
+        return jerr('No image attached.', 404)
+    name = Path(stored).name  # legacy rows stored '/uploads/<name>'
+    path = (C.upload_dir() / name)
+    if path.parent != C.upload_dir() or not path.is_file():
+        return jerr('Image not found.', 404)
+    return FileResponse(path, headers={'Cache-Control': 'private, max-age=300', 'Content-Disposition': 'inline'})
+
+
+def _flow(fn):
+    """Wrap a workflow call: authenticate, parse JSON, run in a DB connection."""
+    return fn
+
+
+async def incident_action(request):
+    """POST /api/incidents/{tid}/{op} — lifecycle operations."""
+    tid, op = request.path_params['tid'], request.path_params['op']
+    user = authenticate(request)
+    data = await read_json(request)
+    ops = {
+        'provide-info': lambda con: workflow.provide_info(con, user, tid, data.get('note')),
+        'request-info': lambda con: workflow.request_info(con, user, tid, data.get('note')),
+        'start-investigation': lambda con: workflow.start_investigation(con, user, tid),
+        'submit-for-approval': lambda con: workflow.submit_for_approval(con, user, tid),
+        'manager-decision': lambda con: workflow.manager_decision(con, user, tid, data.get('decision'), data.get('note')),
+        'verification': lambda con: workflow.record_verification(con, user, tid, data.get('outcome'), data.get('note'), data.get('evidence', '')),
+        'closure-decision': lambda con: workflow.closure_decision(con, user, tid, data.get('decision'), data.get('note')),
+        'actions': lambda con: workflow.add_action(con, user, tid, data),
+    }
+    if op not in ops:
+        return jerr('Unknown operation.', 404)
+    result = with_db(ops[op])
+    out = {'ok': True}
+    if isinstance(result, dict):
+        out.update(result)
+    elif isinstance(result, str):
+        out['status'] = result
+    return JSONResponse(out, status_code=201 if op == 'actions' else 200)
+
+
+async def incident_investigation(request):
+    user = authenticate(request)
+    data = await read_json(request)
+    with_db(lambda con: workflow.save_investigation(con, user, request.path_params['tid'], data))
+    return JSONResponse({'ok': True})
+
+
+async def incident_action_item(request):
+    user = authenticate(request)
+    tid, aid = request.path_params['tid'], request.path_params['aid']
+    if request.method == 'DELETE':
+        with_db(lambda con: workflow.delete_action(con, user, tid, aid))
+        return JSONResponse({'ok': True})
+    data = await read_json(request)
+    status = with_db(lambda con: workflow.update_action(con, user, tid, aid, data.get('status'), data.get('note', '')))
+    return JSONResponse({'ok': True, 'incident_status': status})
+
+
+async def my_actions(request):
+    user = authenticate(request)
+    return JSONResponse(with_db(lambda con: workflow.my_actions(con, user)))
+
+
+async def dashboard(request):
+    user = authenticate(request)
+    return JSONResponse(with_db(lambda con: workflow.dashboard(con, user)))
+
+
+# --------------------------------------------------------------------------- middleware & errors
+class SecurityMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        if request.method in ('POST', 'PUT', 'PATCH', 'DELETE'):
+            try:
+                if int(request.headers.get('content-length', '0')) > C.MAX_REQUEST_BYTES:
+                    return jerr('Request is too large.', 413)
+            except ValueError:
+                return jerr('Invalid Content-Length.', 400)
+            origin = request.headers.get('origin')
+            if origin and origin.split('://', 1)[-1] != request.headers.get('host', ''):
+                return jerr('Cross-origin request blocked.', 403)
+        response = await call_next(request)
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['X-Frame-Options'] = 'DENY'
+        response.headers['Referrer-Policy'] = 'same-origin'
+        response.headers['Content-Security-Policy'] = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self'; "
+                                                       "script-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+        if request.url.path.startswith('/api/'):
+            response.headers['Cache-Control'] = 'no-store'
+        return response
+
+
+async def on_workflow_error(request, exc):
+    return jerr(exc.message, exc.status)
+
+
+async def on_auth_error(request, exc):
+    return jerr(exc.message, exc.status)
+
+
+async def on_unexpected(request, exc):
+    log.exception('Unhandled error on %s', request.url.path)
+    return jerr('An unexpected server error occurred.', 500)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    con = db()  # creates / migrates the schema
+    try:
+        email = os.getenv('CAPA_ADMIN_EMAIL', '').strip().lower()
+        password = os.getenv('CAPA_ADMIN_PASSWORD', '')
+        if email and password and not con.execute('SELECT 1 FROM users WHERE email=?', (email,)).fetchone():
+            create_user('System Administrator', email, password, 'admin')
+    finally:
+        con.close()
+    yield
+
+
+routes = [
+    Route('/', home),
+    Route('/api/health', health),
+    Route('/api/meta', meta),
+    Route('/api/model', model_info),
+    Route('/api/finance/estimate', estimate_preview, methods=['POST']),
+    Route('/api/auth/signup', signup, methods=['POST']),
+    Route('/api/auth/login', login, methods=['POST']),
+    Route('/api/auth/logout', logout, methods=['POST']),
+    Route('/api/auth/me', me),
+    Route('/api/admin/users', admin_users, methods=['GET', 'POST']),
+    Route('/api/admin/users/{uid}', admin_update_user, methods=['PATCH']),
+    Route('/api/admin/audit', admin_audit),
+    Route('/api/users/assignable', assignable_users),
+    Route('/api/dashboard', dashboard),
+    Route('/api/actions/mine', my_actions),
+    Route('/api/incidents', incidents, methods=['GET', 'POST']),
+    Route('/api/incidents/{tid}', incident_detail),
+    Route('/api/incidents/{tid}/image', incident_image),
+    Route('/api/incidents/{tid}/investigation', incident_investigation, methods=['PUT']),
+    Route('/api/incidents/{tid}/actions/{aid}', incident_action_item, methods=['PATCH', 'DELETE']),
+    Route('/api/incidents/{tid}/{op}', incident_action, methods=['POST']),
+    Mount('/static', StaticFiles(directory=C.STATIC_DIR), name='static'),
+]
+
+app = Starlette(routes=routes, lifespan=lifespan,
+                exception_handlers={workflow.WorkflowError: on_workflow_error, security.AuthError: on_auth_error,
+                                    Exception: on_unexpected})
+app.add_middleware(SecurityMiddleware)

@@ -1,25 +1,79 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Quality CAPA Assistant</title><link rel="stylesheet" href="/static/style.css"></head>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Healthcare Quality &amp; Patient Safety CAPA Assistant</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
 <body>
-<section id="authScreen" class="auth-shell">
+<a class="skip" href="#main">Skip to content</a>
+
+<section id="authScreen" class="auth hidden" aria-labelledby="authTitle">
+  <div class="auth-hero">
+    <div class="logo-lg" aria-hidden="true">
+      <svg viewBox="0 0 48 48" width="44" height="44"><rect width="48" height="48" rx="12" fill="#ffffff22"/><path d="M24 10l11 4v9c0 8-5 13-11 15C18 36 13 31 13 23v-9z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><path d="M24 18v10M19 23h10" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>
+    </div>
+    <h1>Healthcare Quality &amp; Patient Safety CAPA Assistant</h1>
+    <p>Report operational incidents, investigate root causes, assign corrective and preventive actions, and verify they worked.</p>
+    <ul class="hero-points">
+      <li>Non-clinical operational incidents only</li>
+      <li>No patient-identifiable information</li>
+      <li>Runs locally with no external AI service</li>
+    </ul>
+  </div>
   <div class="auth-card">
-    <div class="brand-mark">QC</div><h1>Manufacturing Quality Inspection & CAPA Assistant</h1><p class="muted">Secure access to your quality workflow</p>
-    <div class="auth-tabs"><button id="loginTab" class="tab active" type="button">Log in</button><button id="signupTab" class="tab" type="button">Sign up</button></div>
-    <form id="loginForm" class="auth-form"><label>Email<input name="email" type="email" autocomplete="username" required placeholder="you@company.com"></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button>Log in</button></form>
-    <form id="signupForm" class="auth-form hidden"><label>Full name<input name="name" required minlength="2" placeholder="Your name"></label><label>Email<input name="email" type="email" autocomplete="email" required placeholder="you@company.com"></label><label>Password<input name="password" type="password" autocomplete="new-password" required minlength="10" placeholder="At least 10 characters"></label><label>Account type<select name="accountType"><option value="quality">Quality Controller</option><option value="customer">Customer</option><option value="inspector">Inspector</option></select></label><p class="muted tiny">Manager accounts are created or assigned by an administrator.</p><button>Create account</button></form>
-    <div id="authMsg" class="message" role="status"></div>
+    <h2 id="authTitle">Sign in</h2>
+    <div class="seg" role="tablist">
+      <button id="loginTab" class="seg-btn active" type="button" role="tab" aria-selected="true">Log in</button>
+      <button id="signupTab" class="seg-btn" type="button" role="tab" aria-selected="false">Sign up</button>
+    </div>
+    <form id="loginForm" class="stack" autocomplete="on">
+      <label>Email<input name="email" type="email" autocomplete="username" required></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="btn primary" type="submit">Log in</button>
+    </form>
+    <form id="signupForm" class="stack hidden" autocomplete="on">
+      <label>Full name<input name="name" required minlength="2" maxlength="80" autocomplete="name"></label>
+      <label>Work email<input name="email" type="email" autocomplete="email" required></label>
+      <label>Password<input name="password" type="password" autocomplete="new-password" required minlength="10" placeholder="At least 10 characters"></label>
+      <label>Account type
+        <select name="account_type"><option value="hospital_staff">Hospital Staff</option><option value="safety_auditor">Safety Auditor</option></select>
+      </label>
+      <p class="hint">Quality Officer, Department Manager and Administrator accounts are assigned by an administrator.</p>
+      <button class="btn primary" type="submit">Create account</button>
+    </form>
+    <div id="authMsg" class="form-msg" role="status" aria-live="polite"></div>
   </div>
 </section>
-<div id="appShell" class="hidden">
-<header><div><h1>Manufacturing Quality Inspection & CAPA Assistant</h1><p>Manufacturing complaints, inspection defects and corrective-action decisions</p></div><div class="user-menu"><span id="userBadge" class="pill"></span><button id="logoutBtn" class="secondary">Log out</button></div></header>
-<main>
-<section class="welcome-row"><div><h2 id="welcomeTitle">Dashboard</h2><p id="roleDescription" class="muted"></p></div><span id="roleTag" class="tag"></span></section>
-<section class="stats"><div class="stat"><small>Visible tickets</small><strong id="total">0</strong></div><div class="stat"><small>Open investigations</small><strong id="open">0</strong></div><div class="stat"><small>Approved actions</small><strong id="approved">0</strong></div></section>
-<div class="layout"><section class="panel" id="createPanel"><h2 id="createTitle">Raise a quality complaint</h2><p class="muted" id="createHint">Enter the complaint and attach an optional product or inspection image.</p><form id="ticketForm"><label>Reported by<input name="reporter" id="reporterInput" required placeholder="Your name"></label><label>Product / component<input name="product" required placeholder="e.g. Aluminium pump housing"></label><div class="two"><label>Batch ID<input name="batch" placeholder="e.g. B-204"></label><label>Machine ID<input name="machine" placeholder="e.g. CNC-02"></label></div><label>Production line (optional)<input name="equipment_line" placeholder="e.g. Assembly Line 2"></label><div class="two"><label>Quantity affected<input name="quantity_affected" type="number" min="0" value="0"></label><label>Rework cost per unit (₹)<input name="rework_cost_per_unit" type="number" min="0" step="0.01" value="0"></label></div><div class="two"><label>Downtime (hours)<input name="downtime_hours" type="number" min="0" step="0.1" value="0"></label><label>Downtime cost per hour (₹)<input name="downtime_cost_per_hour" type="number" min="0" step="0.01" value="0"></label></div><label>Defect description<textarea name="description" required minlength="8" rows="4" placeholder="Describe what failed, where it was found and any measurements..."></textarea></label><label>Evidence image<input type="file" name="image" accept="image/png,image/jpeg,image/webp"></label><button id="createTicketBtn">Create ticket and analyse</button><div id="formMsg" class="message"></div></form></section>
-<section class="panel"><div class="heading-row"><div><h2>Investigation queue</h2><p class="muted" id="queueHint">Cases available to your role.</p></div><button class="secondary" id="refresh">Refresh</button></div><div id="ticketList" class="ticket-list">Loading tickets...</div></section></div>
-<section class="panel detail" id="detail"><h2>Investigation details</h2><p class="muted">Select a ticket from the queue to view its analysis and available actions.</p><div id="detailBody"></div></section>
-<section class="panel" id="adminPanel" hidden><h2>Administrator: user access</h2><p class="muted">Assign Manager roles to registered accounts. Financial impact is estimated automatically.</p><div id="userList"></div></section>
-<section class="panel"><h2>Technology and model note</h2><p class="muted">The prototype uses supervised TF-IDF + Logistic Regression for text classification and TF-IDF cosine similarity for historical retrieval. Images are stored as evidence; CNN image classification is not enabled. Financial impact is a transparent rule-based estimate using the quantities and rates entered with the case.</p></section>
-</main><footer>Prototype for demonstration. AI suggestions require quality-engineer validation.</footer></div>
-<script src="/static/app.js"></script></body></html>
+
+<div id="appShell" class="shell hidden">
+  <header class="topbar">
+    <button id="menuBtn" class="icon-btn" type="button" aria-label="Open navigation" aria-expanded="false">
+      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+    <strong>Healthcare Quality CAPA</strong>
+  </header>
+  <aside id="sidebar" class="sidebar" aria-label="Primary">
+    <div class="brand">
+      <svg viewBox="0 0 48 48" width="34" height="34" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#ffffff22"/><path d="M24 10l11 4v9c0 8-5 13-11 15C18 36 13 31 13 23v-9z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><path d="M24 18v10M19 23h10" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>
+      <div><strong>Quality &amp; Safety</strong><span>CAPA Assistant</span></div>
+    </div>
+    <nav id="nav" class="nav"></nav>
+    <div class="side-foot">
+      <div class="who"><span id="userName"></span><small id="userRole"></small></div>
+      <button id="logoutBtn" class="btn ghost-light" type="button">Log out</button>
+    </div>
+  </aside>
+  <main id="main" class="main" tabindex="-1"></main>
+</div>
+
+<dialog id="dlg" class="dlg"><form id="dlgForm" method="dialog" class="stack">
+  <h3 id="dlgTitle"></h3><p id="dlgIntro" class="hint"></p><div id="dlgFields" class="stack"></div>
+  <div id="dlgErr" class="form-msg err" role="alert"></div>
+  <div class="row end"><button class="btn" type="button" id="dlgCancel">Cancel</button><button class="btn primary" type="submit" id="dlgOk">Confirm</button></div>
+</form></dialog>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

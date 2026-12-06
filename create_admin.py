@@ -1,16 +1,14 @@
-"""Create the first administrator account for the local CAPA application."""
+"""Create the first administrator account.   Usage:  python create_admin.py"""
 import getpass
-from app.main import create_user
+
+from app.main import UserError, create_user
 
 name = input('Administrator name: ').strip() or 'System Administrator'
 email = input('Administrator email: ').strip().lower()
 password = getpass.getpass('Password (minimum 10 characters): ')
-confirm = getpass.getpass('Confirm password: ')
-if password != confirm:
+if password != getpass.getpass('Confirm password: '):
     raise SystemExit('Passwords do not match.')
 try:
-    uid = create_user(name, email, password, 'admin')
-    print(f'Administrator created successfully: {uid}')
-except Exception as exc:
-    print(f'Could not create administrator: {exc}')
-    raise SystemExit(1)
+    print(f'Administrator created successfully: {create_user(name, email, password, "admin")}')
+except UserError as exc:
+    raise SystemExit(f'Could not create administrator: {exc.message}')
