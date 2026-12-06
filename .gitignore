@@ -1,7 +1,7 @@
 .venv/
 __pycache__/
 *.pyc
-quality.db
 *.db
 uploads/*
 !uploads/.gitkeep
+.env
