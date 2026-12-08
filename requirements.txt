@@ -1,0 +1,10 @@
+# Versions below are the ones the test suite and live UI check were actually run against.
+# (scikit-learn was previously pinned to 1.9.1, a version that does not exist on PyPI as of this
+# session; corrected to the newest release this environment could actually install and that the
+# full test suite was re-verified against, 1.7.2.)
+starlette==1.7.0
+uvicorn==0.54.0
+scikit-learn==1.7.2
+python-multipart==0.0.32
+pillow>=11.0
+itsdangerous==2.2.0

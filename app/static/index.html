@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Healthcare Quality &amp; Patient Safety CAPA Assistant</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<section id="authScreen" class="auth hidden" aria-labelledby="authTitle">
+  <div class="auth-hero">
+    <div class="logo-lg" aria-hidden="true">
+      <svg viewBox="0 0 48 48" width="44" height="44"><rect width="48" height="48" rx="12" fill="#ffffff22"/><path d="M24 10l11 4v9c0 8-5 13-11 15C18 36 13 31 13 23v-9z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><path d="M24 18v10M19 23h10" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>
+    </div>
+    <h1>Healthcare Quality &amp; Patient Safety CAPA Assistant</h1>
+    <p>Report operational incidents, investigate root causes, assign corrective and preventive actions, and verify they worked.</p>
+    <ul class="hero-points">
+      <li>Non-clinical operational incidents only</li>
+      <li>No patient-identifiable information</li>
+      <li>Runs locally with no external AI service</li>
+    </ul>
+  </div>
+  <div class="auth-card">
+    <h2 id="authTitle">Sign in</h2>
+    <div class="seg" role="tablist">
+      <button id="loginTab" class="seg-btn active" type="button" role="tab" aria-selected="true">Log in</button>
+      <button id="signupTab" class="seg-btn" type="button" role="tab" aria-selected="false">Sign up</button>
+    </div>
+    <form id="loginForm" class="stack" autocomplete="on">
+      <label>Email<input name="email" type="email" autocomplete="username" required></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="btn primary" type="submit">Log in</button>
+      <button class="linkbtn" type="button" id="forgotLink">Forgot password?</button>
+    </form>
+    <form id="recoverForm" class="stack hidden" autocomplete="off">
+      <p class="hint">Recover access by answering the two security questions you set up earlier. Never set them up? Ask an administrator to reset your password.</p>
+      <div id="recoverBody" class="stack"></div>
+      <button class="linkbtn" type="button" id="backToLogin">← Back to log in</button>
+    </form>
+    <form id="signupForm" class="stack hidden" autocomplete="on">
+      <label>Full name<input name="name" required minlength="2" maxlength="80" autocomplete="name"></label>
+      <label>Work email<input name="email" type="email" autocomplete="email" required></label>
+      <label>Password<input name="password" type="password" autocomplete="new-password" required minlength="10" placeholder="At least 10 characters"></label>
+      <label>Account type
+        <select name="account_type"><option value="hospital_staff">Hospital Staff</option><option value="safety_auditor">Safety Auditor</option></select>
+      </label>
+      <label>Department (optional)
+        <select name="department" id="signupDept"><option value="">None / assign later</option></select>
+      </label>
+      <p class="hint">Quality Officer, Department Manager and Administrator accounts (and department-wide auditor scopes) are assigned by an administrator.</p>
+      <button class="btn primary" type="submit">Create account</button>
+    </form>
+    <div id="authMsg" class="form-msg" role="status" aria-live="polite"></div>
+  </div>
+</section>
+
+<div id="appShell" class="shell hidden">
+  <header class="topbar">
+    <button id="menuBtn" class="icon-btn" type="button" aria-label="Open navigation" aria-expanded="false">
+      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+    <strong>Healthcare Quality CAPA</strong>
+  </header>
+  <aside id="sidebar" class="sidebar" aria-label="Primary">
+    <div class="brand">
+      <svg viewBox="0 0 48 48" width="34" height="34" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#ffffff22"/><path d="M24 10l11 4v9c0 8-5 13-11 15C18 36 13 31 13 23v-9z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><path d="M24 18v10M19 23h10" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>
+      <div><strong>Quality &amp; Safety</strong><span>CAPA Assistant</span></div>
+    </div>
+    <nav id="nav" class="nav"></nav>
+    <div class="side-foot">
+      <div class="who"><span id="userName"></span><small id="userRole"></small></div>
+      <button id="logoutBtn" class="btn ghost-light" type="button">Log out</button>
+    </div>
+  </aside>
+  <main id="main" class="main" tabindex="-1"></main>
+</div>
+
+<dialog id="dlg" class="dlg"><form id="dlgForm" method="dialog" class="stack">
+  <h3 id="dlgTitle"></h3><p id="dlgIntro" class="hint"></p><div id="dlgFields" class="stack"></div>
+  <div id="dlgErr" class="form-msg err" role="alert"></div>
+  <div class="row end"><button class="btn" type="button" id="dlgCancel">Cancel</button><button class="btn primary" type="submit" id="dlgOk">Confirm</button></div>
+</form></dialog>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

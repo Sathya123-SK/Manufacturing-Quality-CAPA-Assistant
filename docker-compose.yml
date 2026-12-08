@@ -1,0 +1,34 @@
+services:
+  capa:
+    build: .
+    container_name: healthcare-capa-assistant
+    ports:
+      - "8000:8000"
+    environment:
+      CAPA_SECRET_KEY: ${CAPA_SECRET_KEY:-}
+      CAPA_COOKIE_SECURE: ${CAPA_COOKIE_SECURE:-0}
+      CAPA_ADMIN_EMAIL: ${CAPA_ADMIN_EMAIL:-}
+      CAPA_ADMIN_PASSWORD: ${CAPA_ADMIN_PASSWORD:-}
+      CAPA_DB_PATH: /app/data/capa.db
+      CAPA_UPLOAD_DIR: /app/uploads
+    volumes:
+      # Named volumes, not host bind-mounts: the container runs as a non-root user, and a bind-mounted
+      # host folder keeps the host's own ownership, which will usually not match that user and leaves
+      # SQLite/upload writes failing with a permission error (the Phase 1 volume-permission issue).
+      # A named volume has no pre-existing host ownership, so Docker populates it from the image path's
+      # ownership (capa:capa) the first time it is created, which is reliable on Linux, macOS and
+      # Windows hosts alike. See "Database backup and restoration" / "Upload backup" in the README for
+      # how to get data in and out of a named volume.
+      - capa_data:/app/data
+      - capa_uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+
+volumes:
+  capa_data:
+  capa_uploads:
