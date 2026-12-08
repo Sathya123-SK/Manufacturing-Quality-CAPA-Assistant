@@ -13,6 +13,23 @@ Quality teams often track incidents, root causes, corrective actions and follow-
 unverified and repeat incidents are missed. This app gives one structured workflow: report → classify → investigate → plan → approve →
 implement → verify effectiveness → close (or reopen), with each step attributed to a named user.
 
+## Domain adaptation: manufacturing quality to healthcare operations
+The project originated as a **Manufacturing Quality Inspection and CAPA Assistant**, concerned with quality inspection,
+defect tracking, batch-related quality issues, historical quality records, root-cause investigation, and corrective and
+preventive actions. The current V3 application is presented as a **Healthcare Quality & Patient Safety CAPA Assistant**.
+Healthcare was selected as the adapted domain because NovintiX operates in the medical technology domain; this is the
+project's design rationale, not a claim that NovintiX explicitly requested or approved the change.
+
+The adaptation retains the original quality-management and CAPA principles—structured issue reporting, investigation,
+human review and approval, action ownership and tracking, effectiveness verification, closure, and an audit trail—while
+using them for non-clinical healthcare operational quality and patient-safety issues. Manufacturing terms are mapped
+conceptually to healthcare operational terms; they are not direct technical equivalents. For example, product defects are
+treated as operational quality incidents, and quality-engineer review is represented by Quality Officer investigation/review.
+The current application does not implement manufacturing production-line inspection, batch traceability, or manufacturing
+product-defect management. See [Domain Adaptation](docs/DOMAIN_ADAPTATION.md) for the detailed mapping, implemented scope,
+and limitations.
+
+
 ## Features
 - Incident reporting with optional JPG/PNG/WEBP evidence image (text and images only; no audio or video).
 - ML-assisted category with visible confidence; low confidence requires Quality Officer confirmation.

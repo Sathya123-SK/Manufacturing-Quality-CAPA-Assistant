@@ -6,6 +6,87 @@
 > this working environment. See "Deployment verification status" below for exactly what was and was not
 > checked, and `docs/SECURITY_REVIEW.md` for the full, honest security limitations.
 
+## Domain Adaptation and Scope
+
+### Original manufacturing problem statement
+The project originated as a **Manufacturing Quality Inspection and CAPA Assistant**. Its original problem context covered
+manufacturing quality inspection, defect tracking, batch-related quality issues, historical quality records, root-cause
+investigation, and corrective and preventive actions (CAPA). The supplied V3 archive documents the repository's evolution
+as `main` (original manufacturing prototype), `development` (enhanced manufacturing version), and `healthcare-capa` (the
+healthcare application). The archive does not provide a more detailed original manufacturing requirements specification;
+the description above is limited to the stated project background and repository documentation.
+
+### Reason for domain adaptation
+The current application is titled **Healthcare Quality & Patient Safety CAPA Assistant**. Healthcare was selected as the
+adapted domain because NovintiX operates in the medical technology domain. This is the rationale for the project's design
+adaptation. The supplied files do not establish that NovintiX explicitly requested, reviewed, or approved the adaptation.
+
+### Manufacturing-to-healthcare conceptual mapping
+The following table describes how the original quality-management ideas are interpreted in the current healthcare
+operational context. These are **conceptual mappings, not direct technical equivalents**.
+
+| Original manufacturing concept | Healthcare operational interpretation |
+|---|---|
+| Product defects | Healthcare operational quality incidents |
+| Inspection failures | Safety and quality reporting / observations |
+| Production-related quality records | Healthcare incident records |
+| Repeated manufacturing defects | Recurring healthcare operational issues |
+| Historical quality records | Historical incident and CAPA records |
+| Root-cause investigation | Healthcare operational quality investigation |
+| Corrective-action plan | Healthcare CAPA plan |
+| Quality engineer review | Quality Officer investigation and review |
+| Production manager approval | Department Manager approval |
+| Manufacturing quality cost | Estimated operational financial impact |
+
+The application vocabulary and categories reflect healthcare operations, including infection prevention and control,
+medical equipment safety, medication storage, patient-identification processes, sterilisation, documentation, facility
+hazards, and administrative quality issues. The mapping does not mean the application has manufacturing inspection,
+production, or batch-management functions.
+
+### Retained CAPA principles
+The application retains a structured incident-to-CAPA process: incident submission and classification support; investigation;
+Quality Officer review; Department Manager decision; corrective and preventive action assignment and tracking; effectiveness
+verification; closure acceptance; reopening when verification is ineffective; and activity/audit history. Human review and
+approval remain part of the workflow. The recommendation layer provides suggestions; it does not autonomously investigate
+or determine root cause.
+
+### Implemented capabilities evidenced in this V3 archive
+- Non-clinical operational incident reporting, categorisation, severity assessment, and optional JPG/PNG/WEBP evidence upload.
+  Uploaded images are validated/sanitised and stored as evidence; the ML layer does not classify images.
+- Local ML-assisted text category classification, confidence handling, transparent rule-based severity assessment,
+  lexical retrieval of similar synthetic/reference and eligible facility incidents, and category-playbook suggestions.
+  These outputs support users and require human judgement; they are not autonomous root-cause analysis.
+- Investigation findings and conclusions, Quality Officer review, Department Manager approval/rejection, and revision flow.
+- Corrective/preventive actions with owners, due dates, status tracking, and in-app overdue audit events.
+- Structured effectiveness verification plans and recorded criteria/outcomes, closure acceptance, and reopening with
+  prior-cycle history retained.
+- User/role-based workflow controls, per-incident activity history, administrator audit log, dashboard, and SQLite
+  persistence, as described elsewhere in this report.
+- An operational financial estimate calculated from user-supplied affected quantity, rework cost per unit, downtime hours,
+  and downtime cost per hour. It is a rule-based planning estimate, not an independently sourced or fully automated
+  assessment of financial impact.
+
+### Manufacturing-specific capabilities not implemented
+The supplied application does not implement manufacturing production-line or product inspection, production batch/lot
+traceability, manufacturing defect disposition, manufacturing process-control integrations, or manufacturing quality
+inspection equipment integrations. The healthcare incident categories and workflow are not evidence of those capabilities.
+The legacy database retains a `tickets` table and migration mappings for older manufacturing-era roles/statuses for
+compatibility; this persistence detail does not mean the current user-facing application implements manufacturing workflows.
+
+### Scope boundaries and prototype limitations
+This is a **non-clinical, synthetic-data demonstration prototype**, not a clinically validated product or production-ready
+hospital system. It does not diagnose, prescribe, recommend treatment, or make clinical decisions. The bundled classifier
+and reference/training material are synthetic and have not been validated on real-world healthcare data. ML similarity is
+lexical TF-IDF cosine similarity, not semantic embeddings; recommendations are playbook/rule-based suggestions. No LLM,
+agentic AI system, or image-classification capability is implemented.
+
+The privacy guard is heuristic and cannot guarantee that free text contains no identifying information; the README instructs
+users not to enter patient identifiers or real patient information. The financial estimate depends on supplied inputs and
+existing calculation rules. Other documented limitations include SQLite single-node operation, no e-mail notifications,
+in-memory throttling, no automatic retention/archiving policy, and overdue processing on dashboard/list reads rather than
+a background scheduler. Deployment, security, browser, and test-verification caveats remain as stated in the sections below
+and in the linked security/test documentation.
+
 ## Completed functionality
 The full CAPA lifecycle described in the README is implemented and tested end to end: incident reporting
 (with ML-assisted category and rule-based severity, transparent and overridable), investigation with Quality
